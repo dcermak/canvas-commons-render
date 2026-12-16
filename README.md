@@ -70,13 +70,13 @@ those paths in the trusted broker and helper; never forward ambient overrides.
    as your normal user; only installation of files uses sudo.
 
    ```sh
-   # For an existing installation, stop the socket and service first:
-   # systemctl --user stop canvas-render.socket canvas-render.service
+   # For an existing installation, stop the socket first:
+   # systemctl --user stop canvas-render.socket
    sudo install -d -m 0755 /usr/local/libexec/canvas-render /etc/canvas-render /etc/systemd/user
    sudo install -m 0644 protocol.py /usr/local/libexec/canvas-render/
    sudo install -m 0755 client.py broker.py /usr/local/libexec/canvas-render/
    sudo ln -sfn /usr/local/libexec/canvas-render/client.py /usr/local/bin/render-scene
-   sudo install -m 0644 systemd/canvas-render.service systemd/canvas-render.socket /etc/systemd/user/
+   sudo install -m 0644 systemd/canvas-render@.service systemd/canvas-render.socket /etc/systemd/user/
    # Podman typically returns a bare 64-character ID. Normalize once and
    # reject unexpected output before changing the trusted configuration.
    image_id=$(trusted_podman image inspect --format '{{.Id}}' localhost/canvas-render:local) || exit 1
@@ -91,11 +91,10 @@ those paths in the trusted broker and helper; never forward ambient overrides.
    systemctl --user enable --now canvas-render.socket
    ```
 
-   The service refuses to run as root. To update the image, build and review a new
-   image, update the image ID and `systemctl --user restart canvas-render.service`.
-   When upgrading an existing deployment, stop both the socket and service
-   before replacing trusted files, then reload the manager and re-enable the
-   socket. Otherwise the old broker process may continue using the old code.
+   The service refuses to run as root and runs one transient instance per
+   connection (`Accept=yes`, `MaxConnections=1`), so updates to the image ID or
+   trusted scripts take effect on the next job without restarting a daemon.
+   Concurrent requests while a job is running are refused immediately.
 
 3. Smoke test from the included example directory, outside nono first:
 
@@ -103,7 +102,7 @@ those paths in the trusted broker and helper; never forward ambient overrides.
    cd example
    render-scene scenes/intro.tsx --preset preview -o intro.mp4
    ffprobe -v error -show_streams intro.mp4
-   journalctl --user -u canvas-render.service
+   journalctl --user -u 'canvas-render@*'
    ```
 
 ## Agent usage
@@ -183,7 +182,7 @@ process memory access and cross-sandbox signaling as well. Prevent agents from
 altering any user-manager environment, not just Podman's environment.
 
 Before enabling autonomous use, inspect the effective unit and load paths
-(`systemctl --user cat canvas-render.service canvas-render.socket`,
+(`systemctl --user cat canvas-render@.service canvas-render.socket`,
 `systemd-analyze --user unit-paths`) and `trusted_podman info --debug` from the
 trusted operator shell. Check all actual storage, hook, executable and unit
 paths, including alternate XDG paths used by the user manager. Test denial of

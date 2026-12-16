@@ -1,5 +1,5 @@
 [Unit]
-Description=Rootless Canvas Commons rendering broker
+Description=Rootless Canvas Commons rendering broker (job %i)
 Requires=canvas-render.socket
 After=canvas-render.socket
 
@@ -15,5 +15,5 @@ Environment=PATH=/usr/bin:/bin
 # Defense in depth for the broker itself; the Python code supplies an explicit
 # environment to every Podman subprocess. The user manager must remain trusted.
 UnsetEnvironment=CONTAINER_HOST CONTAINER_CONNECTION CONTAINERS_CONF CONTAINERS_CONF_OVERRIDE CONTAINERS_STORAGE_CONF PODMAN_CONNECTIONS_CONF LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH GLIBC_TUNABLES PYTHONPATH PYTHONHOME STORAGE_DRIVER STORAGE_OPTS
-Restart=on-failure
+RuntimeMaxSec=310
 TimeoutStopSec=15

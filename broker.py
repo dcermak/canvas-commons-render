@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Single-job rootless Podman broker; socket activated by systemd."""
+"""Per-connection rootless Podman broker; socket activated by systemd."""
 import os
 from pathlib import Path
 import pwd
@@ -175,11 +175,8 @@ def main():
     image = IMAGE_FILE.read_text().strip()
     if not IMAGE_ID_RE.fullmatch(image):
         raise SystemExit('invalid trusted image ID')
-    with socket.socket(fileno=3) as listener:
-        while True:
-            conn, _ = listener.accept()
-            with conn:
-                handle(conn, image)
+    with socket.socket(fileno=3) as conn:
+        handle(conn, image)
 
 
 if __name__ == '__main__':

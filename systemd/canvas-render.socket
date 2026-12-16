@@ -5,6 +5,8 @@ Description=Local Canvas Commons rendering socket
 ListenStream=%t/canvas-render/broker.sock
 SocketMode=0600
 DirectoryMode=0700
+Accept=yes
+MaxConnections=1
 Backlog=2
 RemoveOnStop=yes
 
