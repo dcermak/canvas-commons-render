@@ -18,6 +18,7 @@ from protocol import (FPS, MAX_REQUEST, MAX_SECONDS, MAX_VIDEO, PRESETS,
 
 PODMAN = '/usr/bin/podman'
 JOB_TIMEOUT = 300
+IMAGE_ID_RE = re.compile(r'sha256:[a-f0-9]{64}')
 # Trusted local configuration: image ID, not an agent-selected tag or registry.
 IMAGE_FILE = Path('/etc/canvas-render/image-id')
 
@@ -44,7 +45,7 @@ def podman_environment():
 
 
 def command(image, name):
-    if not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
+    if not IMAGE_ID_RE.fullmatch(image):
         raise ValueError('invalid configured image ID')
     return [PODMAN, '--remote=false', '--default-mounts-file=/dev/null', 'run', '--rm', '--name', name,
             '--pull=never', '--network=none', '--ipc=private', '--pid=private',
@@ -54,8 +55,7 @@ def command(image, name):
             '--cpus=4', '--pids-limit=256', '--shm-size=256m',
             '--tmpfs=/tmp:rw,nosuid,nodev,size=3g,mode=1777',
             '--log-driver=passthrough', '--timeout=290', '--stop-timeout=2',
-            '--env=HOME=/tmp', '--env=XDG_CACHE_HOME=/tmp/cache',
-            '--env=XDG_CONFIG_HOME=/tmp/config', '--interactive', image]
+            '--interactive', image]
 
 
 def pump(proc, request, deadline):
@@ -173,7 +173,7 @@ def main():
     if os.environ.get('LISTEN_PID') != str(os.getpid()) or os.environ.get('LISTEN_FDS') != '1':
         raise SystemExit('start using the systemd user socket')
     image = IMAGE_FILE.read_text().strip()
-    if not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
+    if not IMAGE_ID_RE.fullmatch(image):
         raise SystemExit('invalid trusted image ID')
     with socket.socket(fileno=3) as listener:
         while True:
