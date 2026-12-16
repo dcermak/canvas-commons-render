@@ -239,13 +239,12 @@ wider file privileges is not equivalent to granting this specific executable.
 ```sh
 python3 -m unittest discover -s tests -v
 node --check renderer/render.mjs
-sh -n renderer/entrypoint.sh
 ```
 
 18 host-side tests pass, including request validation, traversal, symlink/FIFO
 rejection, socket round-trip with a fake renderer, bounded output, timeout,
 strict image IDs and fixed subprocess environments (including failure cleanup).
-JS and shell syntax checks pass. No Podman is available in the authoring
+JS syntax checks pass. No Podman is available in the authoring
 environment, so the image build, dependency resolution, actual MP4 generation,
 rootless flags, systemd units and nono integration have **not** been verified
 end to end. A package lock is not bundled. Do not grant autonomous rendering
