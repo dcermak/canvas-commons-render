@@ -153,7 +153,10 @@ class BrokerTests(unittest.TestCase):
     def test_roundtrip(self):
         def fake(raw, image):
             self.assertEqual(image, IMAGE)
-            self.assertEqual(protocol.validate(raw)['scenes'], ['intro.tsx'])
+            job = json.loads(raw)
+            self.assertEqual(job['scenes'], ['intro.tsx'])
+            self.assertEqual((job['width'], job['height']), (1080, 1920))
+            self.assertEqual((job['fps'], job['maxSeconds']), (protocol.FPS, protocol.MAX_SECONDS))
             return MP4
         reply, video = self.exchange(request(), fake)
         self.assertEqual(reply, {'status': 'ok'})

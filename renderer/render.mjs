@@ -1,26 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {json} from 'node:stream/consumers';
 import {createServer} from 'vite';
 import canvasCommons from '@canvas-commons/vite-plugin';
 import {chromium} from 'playwright';
 
 // This process is inside a disposable, offline container. Scene code is untrusted.
-const presets = {vertical: [1080, 1920], landscape: [1920, 1080],
-  square: [1080, 1080], preview: [540, 960]};
+// The trusted host broker validates the job payload before sending it on stdin.
 const root = '/tmp/canvas-job';
 const src = path.join(root, 'src');
 const frames = path.join(root, 'frames');
-const fps = 30;
-const maxSeconds = 30;
-let data = Buffer.alloc(0);
-for await (const chunk of process.stdin) {
-  if (data.length + chunk.length > 24 * 1024 * 1024) throw Error('request too large');
-  data = Buffer.concat([data, chunk]);
-}
-const job = JSON.parse(data.toString('utf8'));
-if (job.version !== 1 || !Object.hasOwn(presets, job.preset)) throw Error('invalid job');
-const [width, height] = presets[job.preset];
+const {width, height, fps, maxSeconds, scenes, files} = await json(process.stdin);
 await fs.mkdir(src, {recursive: true});
 await fs.mkdir(frames);
 await fs.symlink('/opt/renderer/node_modules', path.join(root, 'node_modules'));
@@ -30,27 +21,17 @@ await fs.writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({
     jsx: 'react-jsx', jsxImportSource: '@canvas-commons/2d', experimentalDecorators: true,
     useDefineForClassFields: false, allowJs: true},
 }));
-function validatePath(name) {
-  if (typeof name !== 'string' || name.length > 240 || name.split('/').some(
-    p => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(p) || p.toLowerCase() === 'node_modules')) {
-    throw Error('invalid path');
-  }
-}
 // All provided files live below src/content; no generated or trusted file is overwritten.
-for (const [name, content] of Object.entries(job.files)) {
-  validatePath(name);
+for (const [name, content] of Object.entries(files)) {
   const target = path.join(src, 'content', name);
   await fs.mkdir(path.dirname(target), {recursive: true});
   await fs.writeFile(target, Buffer.from(content, 'base64'), {flag: 'wx'});
 }
-const imports = job.scenes.map((name, i) => {
-  validatePath(name);
-  if (!Object.hasOwn(job.files, name)) throw Error('missing scene');
-  return `import scene${i} from ${JSON.stringify('./content/' + name + '?scene')};`;
-});
+const imports = scenes.map((name, i) =>
+  `import scene${i} from ${JSON.stringify('./content/' + name + '?scene')};`);
 await fs.writeFile(path.join(src, 'project.ts'), [
   "import {makeProject} from '@canvas-commons/core';", ...imports,
-  `export default makeProject({scenes: [${job.scenes.map((_, i) => `scene${i}`).join(',')}]});`,
+  `export default makeProject({scenes: [${scenes.map((_, i) => `scene${i}`).join(',')}]});`,
 ].join('\n'));
 process.chdir(root);
 const server = await createServer({

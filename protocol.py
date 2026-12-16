@@ -11,6 +11,8 @@ MAX_REQUEST = 24 * 1024 * 1024
 MAX_VIDEO = 64 * 1024 * 1024
 MAX_FILES = 128
 MAX_HEADER = 8192
+FPS = 30
+MAX_SECONDS = 30
 PRESETS = {'vertical': (1080, 1920), 'landscape': (1920, 1080),
            'square': (1080, 1080), 'preview': (540, 960)}
 SUFFIXES = {'.ts', '.tsx', '.js', '.jsx', '.json', '.meta', '.svg', '.png',

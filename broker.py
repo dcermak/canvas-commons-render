@@ -13,7 +13,8 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from protocol import (MAX_REQUEST, MAX_VIDEO, json_bytes, packet, recv_packet, validate)
+from protocol import (FPS, MAX_REQUEST, MAX_SECONDS, MAX_VIDEO, PRESETS,
+                      json_bytes, packet, recv_packet, validate)
 
 PODMAN = '/usr/bin/podman'
 JOB_TIMEOUT = 300
@@ -138,8 +139,11 @@ def handle(conn, image, render_job=render):
             raise PermissionError('unauthorized peer')
         raw = recv_packet(conn, MAX_REQUEST, time.monotonic() + 20)
         request = validate(raw)
-        # Re-encode validated data; no duplicate keys or original JSON ambiguities.
-        video = render_job(json_bytes(request), image)
+        # Re-encode validated data with resolved preset dimensions; no original JSON ambiguities.
+        width, height = PRESETS[request['preset']]
+        job = {'width': width, 'height': height, 'fps': FPS, 'maxSeconds': MAX_SECONDS,
+               'scenes': request['scenes'], 'files': request['files']}
+        video = render_job(json_bytes(job), image)
         if not 0 < len(video) <= MAX_VIDEO:
             raise ValueError('invalid output size')
         conn.settimeout(20)
