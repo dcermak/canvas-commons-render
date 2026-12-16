@@ -14,4 +14,4 @@ RUN printf 'render:x:10001:10001:Render user:/tmp:/bin/sh\n' >> /etc/passwd \
     && test -x /usr/bin/chromium && command -v ffmpeg
 ENV HOME=/tmp XDG_CACHE_HOME=/tmp/cache XDG_CONFIG_HOME=/tmp/config
 USER 10001:10001
-ENTRYPOINT ["/bin/sh", "-ec", "node /opt/renderer/render.mjs >&2 && exec cat /tmp/canvas-job/video.mp4"]
+ENTRYPOINT ["/usr/bin/node", "/opt/renderer/render.mjs"]

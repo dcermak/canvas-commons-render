@@ -1,0 +1,11 @@
+[Unit]
+Description=Build local Canvas Commons renderer image
+
+[Build]
+ImageTag=localhost/canvas-render:local
+File=Containerfile
+SetWorkingDirectory=unit
+Pull=missing
+
+[Service]
+RemainAfterExit=yes

@@ -1,0 +1,27 @@
+[Unit]
+Description=Rootless Canvas Commons renderer (job %i)
+Requires=canvas-render.socket
+After=canvas-render.socket
+
+[Container]
+Image=canvas-render.build
+Pull=never
+Network=none
+UserNS=nomap
+User=10001:10001
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+ReadOnlyTmpfs=false
+ImageVolume=ignore
+Memory=6g
+PidsLimit=256
+ShmSize=256m
+Tmpfs=/tmp:rw,nosuid,nodev,size=3g,mode=1777
+StopTimeout=2
+GlobalArgs=--default-mounts-file=/dev/null
+PodmanArgs=--ipc=private --pid=private --http-proxy=false --env-host=false --cpus=4 --memory-swap=7g --timeout=290
+
+[Service]
+RuntimeMaxSec=310
+TimeoutStopSec=15
