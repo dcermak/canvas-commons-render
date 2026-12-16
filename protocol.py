@@ -40,6 +40,32 @@ def unique_pairs(pairs):
     return result
 
 
+def validate_layout(scenes, file_names):
+    if not isinstance(file_names, (dict, list, set)) or not 1 <= len(file_names) <= MAX_FILES:
+        raise ValueError('invalid file count')
+    if not isinstance(scenes, list) or not 1 <= len(scenes) <= 16:
+        raise ValueError('invalid scene count')
+    names = set(file_names)
+    for name in names:
+        path_ok(name)
+        parts = name.split('/')
+        if any('/'.join(parts[:i]) in names for i in range(1, len(parts))):
+            raise ValueError('file/directory collision')
+    seen = set()
+    stems = set()
+    for scene in scenes:
+        path_ok(scene)
+        p = PurePosixPath(scene)
+        if scene not in names or p.suffix not in {'.ts', '.tsx', '.js', '.jsx'}:
+            raise ValueError('missing or invalid scene')
+        if scene in seen or p.stem in stems:
+            raise ValueError('duplicate scene or scene basename')
+        if any(str(p.with_suffix(ext)) in names for ext in ('.tsx', '.ts', '.jsx', '.js') if ext != p.suffix):
+            raise ValueError('ambiguous scene extension')
+        seen.add(scene)
+        stems.add(p.stem)
+
+
 def validate(raw):
     request = json.loads(raw, object_pairs_hook=unique_pairs)
     if not isinstance(request, dict) or set(request) != {'version', 'preset', 'scenes', 'files'}:
@@ -49,34 +75,16 @@ def validate(raw):
     if not isinstance(request['preset'], str) or request['preset'] not in PRESETS:
         raise ValueError('unknown preset')
     scenes, files = request['scenes'], request['files']
-    if not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES:
+    if not isinstance(files, dict):
         raise ValueError('invalid file count')
-    if not isinstance(scenes, list) or not 1 <= len(scenes) <= 16:
-        raise ValueError('invalid scene count')
+    validate_layout(scenes, files)
     total = 0
-    for name, value in files.items():
-        path_ok(name)
+    for value in files.values():
         if not isinstance(value, str):
             raise ValueError('file must be base64')
         total += len(base64.b64decode(value, validate=True))
         if total > MAX_INPUT:
             raise ValueError('input too large')
-        parts = name.split('/')
-        if any('/'.join(parts[:i]) in files for i in range(1, len(parts))):
-            raise ValueError('file/directory collision')
-    seen = set()
-    stems = set()
-    for scene in scenes:
-        path_ok(scene)
-        p = PurePosixPath(scene)
-        if scene not in files or p.suffix not in {'.ts', '.tsx', '.js', '.jsx'}:
-            raise ValueError('missing or invalid scene')
-        if scene in seen or p.stem in stems:
-            raise ValueError('duplicate scene or scene basename')
-        if any(str(p.with_suffix(ext)) in files for ext in ('.tsx', '.ts', '.jsx', '.js') if ext != p.suffix):
-            raise ValueError('ambiguous scene extension')
-        seen.add(scene)
-        stems.add(p.stem)
     return request
 
 

@@ -12,8 +12,8 @@ import time
 
 # -I ignores PYTHONPATH and the current directory. This directory must be trusted.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from protocol import (MAX_FILES, MAX_INPUT, MAX_HEADER, MAX_VIDEO, PRESETS,
-                      json_bytes, packet, path_ok, recv_packet, validate)
+from protocol import (MAX_INPUT, MAX_HEADER, MAX_VIDEO, PRESETS,
+                      json_bytes, packet, path_ok, recv_packet, validate_layout)
 
 
 def read_local(root_fd, name, limit):
@@ -37,6 +37,13 @@ def read_local(root_fd, name, limit):
         os.close(fd)
 
 
+def check_output_path(output):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f'output already exists: {output}')
+    if not output.parent.is_dir():
+        raise FileNotFoundError(f'output directory does not exist: {output.parent}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scenes', nargs='+', help='scene files relative to cwd, in playback order')
@@ -44,9 +51,9 @@ def main():
     parser.add_argument('--preset', choices=PRESETS, default='vertical')
     parser.add_argument('-o', '--output', required=True, type=Path, help='new MP4 file; refuses overwrite')
     args = parser.parse_args()
+    check_output_path(args.output)
     names = list(dict.fromkeys(args.scenes + args.include))
-    if len(names) > MAX_FILES:
-        raise ValueError('too many files')
+    validate_layout(args.scenes, names)
     files = {}
     remaining = MAX_INPUT
     root_fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY)
@@ -58,7 +65,6 @@ def main():
     finally:
         os.close(root_fd)
     request = json_bytes(dict(version=1, preset=args.preset, scenes=args.scenes, files=files))
-    validate(request)
     # No socket override from arguments or environment.
     address = f'/run/user/{os.getuid()}/canvas-render/broker.sock'
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:

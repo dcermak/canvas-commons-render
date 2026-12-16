@@ -89,6 +89,29 @@ class ProtocolTests(unittest.TestCase):
             finally:
                 os.close(fd)
 
+    def test_validate_layout_rejects_bad_scenes_and_collisions(self):
+        protocol.validate_layout(['scenes/intro.tsx'], ['scenes/intro.tsx', 'assets/logo.svg'])
+        for scenes, names in (
+            (['assets/logo.svg'], ['assets/logo.svg']),
+            (['a/intro.tsx', 'b/intro.tsx'], ['a/intro.tsx', 'b/intro.tsx']),
+            (['intro.tsx'], ['intro.tsx', 'intro.tsx/sub.ts']),
+        ):
+            with self.subTest(scenes=scenes, names=names), self.assertRaises(ValueError):
+                protocol.validate_layout(scenes, names)
+
+    def test_check_output_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            client.check_output_path(p / 'new.mp4')
+            (p / 'existing.mp4').write_bytes(b'x')
+            with self.assertRaises(FileExistsError):
+                client.check_output_path(p / 'existing.mp4')
+            (p / 'dangling.mp4').symlink_to('missing.mp4')
+            with self.assertRaises(FileExistsError):
+                client.check_output_path(p / 'dangling.mp4')
+            with self.assertRaises(FileNotFoundError):
+                client.check_output_path(p / 'no-such-dir' / 'out.mp4')
+
 
 class BrokerTests(unittest.TestCase):
     def test_podman_environment_ignores_ambient_overrides(self):
