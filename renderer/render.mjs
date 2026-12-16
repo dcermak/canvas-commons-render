@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {json} from 'node:stream/consumers';
 import {createServer} from 'vite';
 import canvasCommons from '@canvas-commons/vite-plugin';
-import {chromium} from 'playwright';
+import {chromium} from 'playwright-core';
 
 // This process is inside a disposable, offline container. Scene code is untrusted.
 // The trusted host broker validates the job payload before sending it on stdin.

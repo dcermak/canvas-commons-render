@@ -2,7 +2,6 @@ FROM registry.opensuse.org/opensuse/bci/nodejs:24
 WORKDIR /opt/renderer
 RUN zypper -n in --no-recommends chromium ffmpeg dejavu-fonts liberation-fonts \
     && zypper clean -a
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY renderer/package*.json ./
 # First build resolves transitive dependencies if no reviewed lock is present.
 # Generate and retain package-lock.json before installing the image for agent use.
