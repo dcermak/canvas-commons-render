@@ -1,0 +1,65 @@
+{
+  "meta": {
+    "name": "canvas-render",
+    "version": "1.0.0",
+    "description": "Mediated render-scene command policy for Canvas Commons rendering"
+  },
+  "linux": {
+    "af_unix_mediation": "pathname"
+  },
+  "filesystem": {
+    "read_file": [
+      "$HOME/.local/bin/render-scene"
+    ],
+    "deny": [
+      "$XDG_CONFIG_HOME/containers",
+      "$XDG_CONFIG_HOME/systemd",
+      "$XDG_DATA_HOME/containers",
+      "$XDG_RUNTIME_DIR/containers",
+      "$XDG_RUNTIME_DIR/libpod",
+      "$XDG_RUNTIME_DIR/podman"
+    ]
+  },
+  "command_policies": {
+    "executable_dirs": [
+      "$HOME/.local/bin"
+    ],
+    "credentials": {
+      "canvas-render-socket": {
+        "type": "local-socket",
+        "path": "$XDG_RUNTIME_DIR/canvas-render/broker.sock",
+        "mode": "connect"
+      }
+    },
+    "commands": {
+      "render-scene": {
+        "from": {
+          "session": {
+            "sandbox": {
+              "fs_read": [
+                "$WORKDIR"
+              ],
+              "fs_write": [
+                "$WORKDIR"
+              ],
+              "fs_read_file": [
+                "$HOME/.local/bin/render-scene"
+              ],
+              "exec_paths": [
+                "/usr/bin/python3"
+              ],
+              "use_credentials": [
+                "canvas-render-socket"
+              ],
+              "environment": {
+                "allow_vars": [
+                  "XDG_RUNTIME_DIR"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
