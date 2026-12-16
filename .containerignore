@@ -1,0 +1,7 @@
+*
+!Containerfile
+!renderer/
+!renderer/package.json
+!renderer/package-lock.json
+!renderer/render.mjs
+!renderer/entrypoint.sh
