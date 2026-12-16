@@ -13,7 +13,7 @@ import time
 # -I ignores PYTHONPATH and the current directory. This directory must be trusted.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from protocol import (MAX_FILES, MAX_INPUT, MAX_HEADER, MAX_VIDEO, PRESETS,
-                      json_bytes, packet, path_ok, read_exact, recv_packet, validate)
+                      json_bytes, packet, path_ok, recv_packet, validate)
 
 
 def read_local(root_fd, name, limit):
@@ -69,10 +69,7 @@ def main():
         response = json.loads(recv_packet(conn, MAX_HEADER, deadline))
         if response.get('status') != 'ok':
             raise RuntimeError(response.get('error', 'render failed'))
-        size = response.get('size')
-        if type(size) is not int or not 0 < size <= MAX_VIDEO:
-            raise ValueError('invalid result size')
-        video = read_exact(conn, size, deadline)
+        video = recv_packet(conn, MAX_VIDEO, deadline)
     # Client writes under its own nono permissions, never the broker's.
     with args.output.open('xb') as stream:
         stream.write(video)

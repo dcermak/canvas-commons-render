@@ -144,7 +144,8 @@ def handle(conn, image, render_job=render):
             raise ValueError('invalid output size')
         conn.settimeout(20)
         response_started = True
-        conn.sendall(packet(json_bytes({'status': 'ok', 'size': len(video)})))
+        conn.sendall(packet(json_bytes({'status': 'ok'})))
+        conn.sendall(struct.pack('!I', len(video)))
         conn.sendall(video)
     except (ValueError, OSError, EOFError, RuntimeError, subprocess.SubprocessError, RecursionError) as exc:
         if response_started:

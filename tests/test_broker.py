@@ -145,7 +145,7 @@ class BrokerTests(unittest.TestCase):
             a.sendall(protocol.packet(raw))
             end = time.monotonic() + 2
             reply = json.loads(protocol.recv_packet(a, protocol.MAX_HEADER, end))
-            video = protocol.read_exact(a, reply['size'], end) if reply['status'] == 'ok' else None
+            video = protocol.recv_packet(a, protocol.MAX_VIDEO, end) if reply['status'] == 'ok' else None
             t.join(2)
             self.assertFalse(t.is_alive())
             return reply, video
@@ -156,7 +156,7 @@ class BrokerTests(unittest.TestCase):
             self.assertEqual(protocol.validate(raw)['scenes'], ['intro.tsx'])
             return MP4
         reply, video = self.exchange(request(), fake)
-        self.assertEqual(reply['status'], 'ok')
+        self.assertEqual(reply, {'status': 'ok'})
         self.assertEqual(video, MP4)
 
     def test_invalid_not_rendered(self):

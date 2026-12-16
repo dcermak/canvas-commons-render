@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import struct
+import time
 from pathlib import PurePosixPath
 
 MAX_INPUT = 16 * 1024 * 1024
@@ -77,8 +78,7 @@ def validate(raw):
     return request
 
 
-def read_exact(sock, size, deadline):
-    import time
+def _read_exact(sock, size, deadline):
     result = bytearray()
     while len(result) < size:
         remaining = deadline - time.monotonic()
@@ -93,10 +93,10 @@ def read_exact(sock, size, deadline):
 
 
 def recv_packet(sock, limit, deadline):
-    size, = struct.unpack('!I', read_exact(sock, 4, deadline))
+    size, = struct.unpack('!I', _read_exact(sock, 4, deadline))
     if not 0 < size <= limit:
         raise ValueError('invalid packet length')
-    return read_exact(sock, size, deadline)
+    return _read_exact(sock, size, deadline)
 
 
 def packet(data):
