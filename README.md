@@ -241,7 +241,7 @@ python3 -m unittest discover -s tests -v
 node --check renderer/render.mjs
 ```
 
-18 host-side tests pass, including request validation, traversal, symlink/FIFO
+19 host-side tests pass, including request validation, traversal, symlink/FIFO
 rejection, socket round-trip with a fake renderer, bounded output, timeout,
 strict image IDs and fixed subprocess environments (including failure cleanup).
 JS syntax checks pass. No Podman is available in the authoring

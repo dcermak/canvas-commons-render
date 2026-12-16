@@ -110,9 +110,9 @@ class BrokerTests(unittest.TestCase):
                 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1234/bus',
             })
 
-    def test_render_and_cleanup_use_fixed_environment(self):
+    def test_render_uses_fixed_environment_and_skips_rm_on_clean_exit(self):
         env = broker.podman_environment()
-        proc = Mock()
+        proc = Mock(returncode=0)
         proc.poll.return_value = 0
         with patch.dict(os.environ, {'STORAGE_DRIVER': 'malicious'}), \
              patch.object(broker.subprocess, 'Popen', return_value=proc) as start, \
@@ -120,12 +120,11 @@ class BrokerTests(unittest.TestCase):
              patch.object(broker, 'pump', return_value=MP4):
             self.assertEqual(broker.render(request(), IMAGE), MP4)
         self.assertEqual(start.call_args.kwargs['env'], env)
-        self.assertEqual(cleanup.call_args.kwargs['env'], env)
-        self.assertEqual(cleanup.call_args.args[0][-1], start.call_args.args[0][start.call_args.args[0].index('--name') + 1])
+        cleanup.assert_not_called()
 
     def test_failed_render_cleanup_uses_fixed_environment(self):
         env = broker.podman_environment()
-        proc = Mock()
+        proc = Mock(returncode=-9)
         proc.poll.return_value = None
         with patch.dict(os.environ, {'XDG_CONFIG_HOME': '/untrusted'}), \
              patch.object(broker.subprocess, 'Popen', return_value=proc) as start, \
@@ -136,6 +135,16 @@ class BrokerTests(unittest.TestCase):
         proc.kill.assert_called_once()
         self.assertEqual(start.call_args.kwargs['env'], env)
         self.assertEqual(cleanup.call_args.kwargs['env'], env)
+        self.assertEqual(cleanup.call_args.args[0][-1], start.call_args.args[0][start.call_args.args[0].index('--name') + 1])
+
+    def test_cleanup_failure_does_not_mask_render_error(self):
+        proc = Mock(returncode=-9)
+        proc.poll.return_value = None
+        with patch.object(broker.subprocess, 'Popen', return_value=proc), \
+             patch.object(broker.subprocess, 'run', side_effect=subprocess.TimeoutExpired('podman', 15)), \
+             patch.object(broker, 'pump', side_effect=TimeoutError('timed out')):
+            with self.assertRaises(TimeoutError):
+                broker.render(request(), IMAGE)
 
     def exchange(self, raw, render):
         a, b = socket.socketpair()

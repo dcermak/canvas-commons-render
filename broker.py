@@ -122,13 +122,19 @@ def render(raw, image):
     finally:
         if proc.poll() is None:
             proc.kill()
-        proc.wait(timeout=5)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            pipe.close()
-        # Killing the CLI is not sufficient to stop a container.
-        subprocess.run([PODMAN, '--remote=false', 'rm', '--force', '--ignore', name],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, cwd='/', env=env, timeout=15, check=True)
+        try:
+            proc.wait(timeout=5)
+        finally:
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                pipe.close()
+            if proc.returncode != 0:
+                # Killing the CLI is not sufficient to stop a container.
+                try:
+                    subprocess.run([PODMAN, '--remote=false', 'rm', '--force', '--ignore', name],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, cwd='/', env=env, timeout=15, check=False)
+                except subprocess.SubprocessError:
+                    pass
 
 
 def handle(conn, image, render_job=render):
