@@ -1,9 +1,10 @@
 # Canvas Commons renderer
 
 A local Linux renderer for coding agents using rootless Podman Quadlets and
-systemd socket activation. The Python client (`client.py`) is a single
-standalone script using only the standard library. Install it outside `nono`
-from a trusted shell. This is a prototype, not a security-certified service.
+systemd socket activation.
+
+The Python client (`.local/bin/render-scene`) is a single standalone script
+outside of the agent's control.
 
 ## Design
 
@@ -24,44 +25,45 @@ filesystem permissions.
 
 ## Installation (user-local, no root required)
 
-Requires openSUSE Tumbleweed or a compatible Linux distribution with rootless
-Podman (with Quadlet `.build` and templated `@.container` support), cgroups v2,
-`subuid`/`subgid` allocation, systemd user manager, and Python 3.
+Requires a Linux distribution with rootless Podman >= 5.6, cgroups v2, systemd
+user manager, GNU Stow, and Python.
 
-1. (Recommended) Generate and review `renderer/package-lock.json` before
-   installing the build context:
+1. (Recommended) Generate and review
+   `.config/containers/systemd/canvas-render/renderer/package-lock.json` before
+   enabling the service:
 
    ```sh
    podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" \
-     -e HOME=/tmp -v "$PWD/renderer:/work:Z" -w /work \
-     --entrypoint /usr/bin/npm registry.opensuse.org/opensuse/bci/nodejs:24 \
+     -e HOME=/tmp \
+     -v "$PWD/.config/containers/systemd/canvas-render/renderer:/work:Z" \
+     -w /work --entrypoint /usr/bin/npm registry.opensuse.org/opensuse/bci/nodejs:24 \
      install --package-lock-only --ignore-scripts --no-audit --no-fund
    ```
 
-2. Install the Quadlet units, socket unit, and client script under your user
-   directories:
+2. Link the client script, Quadlet units, socket unit, `nono` profile, and
+   agent skills into your user directories with `stow`, then enable the socket:
 
    ```sh
-   mkdir -p ~/.local/bin ~/.config/systemd/user ~/.config/containers/systemd/canvas-render
-   cp -a Containerfile .containerignore renderer canvas-render.build canvas-render@.container \
-     ~/.config/containers/systemd/canvas-render/
-   cp systemd/canvas-render.socket ~/.config/systemd/user/
-   install -m 0755 client.py ~/.local/bin/render-scene
+   mkdir -p ~/.local/bin ~/.config/systemd/user ~/.config/containers/systemd ~/.config/nono/profiles ~/.agents/skills
+   stow -d .. -t ~ "$(basename "$PWD")"
    systemctl --user daemon-reload
    systemctl --user enable --now canvas-render.socket
    ```
 
-   Quadlet scans subdirectories under `~/.config/containers/systemd/` and
-   generates `canvas-render-build.service` and `canvas-render@.service`. The
-   first render builds `localhost/canvas-render:local` automatically, or you can
-   trigger the build manually up front to watch progress:
+   Pre-creating the parent directories keeps `stow` from folding shared
+   directories like `~/.config/systemd/user` into the repository. Leave
+   `~/.config/containers/systemd/canvas-render` absent and do not pass
+   `--no-folding`, so `stow` symlinks `canvas-render` as a directory and
+   `podman build` sees regular files inside `renderer/`.
+
+   The first render builds `localhost/canvas-render:local` automatically, or you
+   can trigger the build manually up front to watch progress:
 
    ```sh
    systemctl --user start canvas-render-build.service
    ```
 
-   To rebuild after changing `Containerfile` or `renderer/`, copy the updated
-   files into `~/.config/containers/systemd/canvas-render/` and run
+   To rebuild after changing `Containerfile` or `renderer/`, run
    `systemctl --user restart canvas-render-build.service`.
 
 3. Test rendering from the included example directory outside `nono`:
@@ -98,7 +100,8 @@ FFmpeg build, falling back to `mpeg4`.
 ## nono integration
 
 The repository includes a standalone composable `nono` profile at
-`nono/canvas-render.json`. It enables `linux.af_unix_mediation = "pathname"` so
+`.config/nono/profiles/canvas-render.json` (linked into `~/.config/nono/profiles/`
+by `stow`). It enables `linux.af_unix_mediation = "pathname"` so
 the agent session cannot connect to host Unix sockets directly. It denies access
 to Podman and systemd user directories, and mediates `render-scene` from
 `~/.local/bin` inside its own command sandbox. Inside that sandbox, access is
@@ -107,16 +110,17 @@ limited to `$WORKDIR`, `/usr/bin/python3`, and connect-only access to
 
 On Linux, `nono` uses a default-deny write allowlist, and command mediation
 refuses to run if a mediated command or its parent directory is writable by the
-session sandbox. As a result, the agent cannot modify
-`~/.local/bin/render-scene`, `~/.config/containers/systemd/canvas-render/`, or
+session sandbox. Keep the cloned repository outside any directory granted to
+the agent (do not run autonomous agent sessions from inside the
+`canvas-commons-render` checkout itself), so the agent cannot modify the
+symlinked `~/.local/bin/render-scene`,
+`~/.config/containers/systemd/canvas-render/`, or
 `~/.config/systemd/user/canvas-render.socket`.
 
-Install and check the profile from your trusted shell:
+Validate the stowed profile from your trusted shell:
 
 ```sh
-nono profile validate nono/canvas-render.json
-mkdir -p ~/.config/nono/profiles
-cp nono/canvas-render.json ~/.config/nono/profiles/canvas-render.json
+nono profile validate .config/nono/profiles/canvas-render.json
 ```
 
 Compose it with your agent profile (for example `nolabs-ai/pi`):
@@ -161,6 +165,6 @@ the output of `sha256sum ~/.local/bin/render-scene` in your installed copy of
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --check renderer/render.mjs
-nono profile validate nono/canvas-render.json
+node --check .config/containers/systemd/canvas-render/renderer/render.mjs
+nono profile validate .config/nono/profiles/canvas-render.json
 ```

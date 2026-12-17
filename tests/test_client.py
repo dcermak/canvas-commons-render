@@ -1,9 +1,12 @@
 import base64
+import importlib.machinery
+import importlib.util
 import json
 import os
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -11,10 +14,22 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import client
-
 MP4 = b'\x00\x00\x00\x18ftypisom' + b'\x00' * 12
 REPO_ROOT = Path(__file__).resolve().parent.parent
+CLIENT_PATH = REPO_ROOT / '.local' / 'bin' / 'render-scene'
+
+
+def _load_client():
+    loader = importlib.machinery.SourceFileLoader('client', str(CLIENT_PATH))
+    spec = importlib.util.spec_from_loader('client', loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules['client'] = module
+    loader.exec_module(module)
+    return module
+
+
+client = _load_client()
 
 
 def make_request(**updates):
@@ -141,20 +156,21 @@ class ClientTests(unittest.TestCase):
             t.join(2)
 
     def test_quadlet_and_nono_policy_files(self):
-        container = (REPO_ROOT / 'canvas-render@.container').read_text()
+        quadlet_dir = REPO_ROOT / '.config' / 'containers' / 'systemd' / 'canvas-render'
+        container = (quadlet_dir / 'canvas-render@.container').read_text()
         for expected in ('Image=canvas-render.build', 'Pull=never', 'Network=none',
                          'UserNS=nomap', 'DropCapability=ALL', 'NoNewPrivileges=true',
                          'ReadOnly=true', 'RuntimeMaxSec=310'):
             self.assertIn(expected, container)
-        build = (REPO_ROOT / 'canvas-render.build').read_text()
+        build = (quadlet_dir / 'canvas-render.build').read_text()
         self.assertIn('ImageTag=localhost/canvas-render:local', build)
         self.assertIn('SetWorkingDirectory=unit', build)
-        policy = json.loads((REPO_ROOT / 'nono' / 'canvas-render.json').read_text())
+        policy = json.loads((REPO_ROOT / '.config' / 'nono' / 'profiles' / 'canvas-render.json').read_text())
         self.assertEqual(policy['linux']['af_unix_mediation'], 'pathname')
         self.assertIn('render-scene', policy['command_policies']['commands'])
 
     def test_node_fd3_protocol_compatibility(self):
-        """Verify Node's net.Socket({fd: 3}) framing matches client.py over AF_UNIX."""
+        """Verify Node's net.Socket({fd: 3}) framing matches render-scene over AF_UNIX."""
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         node_code = r"""
 import net from 'node:net';

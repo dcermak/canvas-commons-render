@@ -1,0 +1,8 @@
+# Ignore everything at the repository root except the stowed XDG/user trees
+^/(?!(\.agents|\.config|\.local)(/|$)).*
+
+# Ignore editor backup/autosave files and caches anywhere in the tree
+.+~
+\#.*\#
+__pycache__
+\.mypy_cache
