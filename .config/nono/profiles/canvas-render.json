@@ -8,9 +8,7 @@
     "af_unix_mediation": "pathname"
   },
   "filesystem": {
-    "read_file": [
-      "$HOME/.local/bin/render-scene"
-    ],
+    "read_file": ["$HOME/.local/bin/render-scene"],
     "deny": [
       "$XDG_CONFIG_HOME/containers",
       "$XDG_CONFIG_HOME/systemd",
@@ -21,9 +19,6 @@
     ]
   },
   "command_policies": {
-    "executable_dirs": [
-      "$HOME/.local/bin"
-    ],
     "credentials": {
       "canvas-render-socket": {
         "type": "local-socket",
@@ -36,25 +31,13 @@
         "from": {
           "session": {
             "sandbox": {
-              "fs_read": [
-                "$WORKDIR"
-              ],
-              "fs_write": [
-                "$WORKDIR"
-              ],
-              "fs_read_file": [
-                "$HOME/.local/bin/render-scene"
-              ],
-              "exec_paths": [
-                "/usr/bin/python3"
-              ],
-              "use_credentials": [
-                "canvas-render-socket"
-              ],
+              "fs_read": ["$WORKDIR", "/usr/lib64/", "/usr/lib/"],
+              "fs_write": ["$WORKDIR"],
+              "fs_read_file": ["$HOME/.local/bin/render-scene"],
+              "exec_paths": ["/usr/bin/python3"],
+              "use_credentials": ["canvas-render-socket"],
               "environment": {
-                "allow_vars": [
-                  "XDG_RUNTIME_DIR"
-                ]
+                "allow_vars": ["XDG_RUNTIME_DIR"]
               }
             }
           }
