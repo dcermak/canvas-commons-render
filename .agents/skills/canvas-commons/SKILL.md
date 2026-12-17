@@ -42,6 +42,7 @@ export default makeScene2D(function* (view) {
 - **Coordinates and presets:**
   - `(0, 0)` is the **center** of `view` (`+x` right, `+y` down).
   - Size and position relative to `view.width()` and `view.height()` when possible. Note that `render-scene --preset preview` renders a `540x960` canvas (not a scaled-down `1080x1920`), so hardcoded large pixel coordinates can clip in `preview`.
+  - When authoring in a fixed target coordinate space (for example `1920x1080` landscape) while iterating with `--preset preview`, wrap the scene root in `<Node scale={Math.min(view.width() / 1920, view.height() / 1080)}>` so the layout fits cleanly across both `preview` and final presets.
 - **Common 2D nodes (`@canvas-commons/2d`):**
   - Shapes & layout: `Node`, `Rect`, `Circle`, `Line`, `Layout`, `VStack`, `HStack`.
   - Content: `Txt`, `Img`, `SVG`.
@@ -49,6 +50,8 @@ export default makeScene2D(function* (view) {
   - Node alignment uses `anchor` (e.g. `anchor={[-1, -1]}` for top-left), **not** `offset` (gradient stops still use `offset`).
   - `Txt` wraps inside a constrained width; use `textWrap="pre"` to preserve explicit newlines. Set initial `opacity={0}` before fade-in animations.
   - Local assets: `<Img src={url} />` with a normal relative import; animatable paths with `<SVG svg={raw} />` using a `?raw` import. Pass every local asset to `render-scene --include`.
+    - Standalone SVGs loaded via `<Img src={...} />` must declare `xmlns="http://www.w3.org/2000/svg"`.
+    - Complex multi-gradient or `<style>` SVGs work best via `<Img>`, while simple monochrome icons or path-animatable shapes work cleanly via `<SVG>`.
   - Multi-scene transitions: add the incoming scene's nodes to `view` before yielding a transition.
 
 ## Sandbox boundaries (do not hallucinate)
@@ -66,4 +69,4 @@ export default makeScene2D(function* (view) {
    - Browse `packages/2d/` for component props/methods, `packages/core/` for signals, flow, tweening, and transitions, and `packages/examples/` for working scenes.
    - Note: `main` tracks `0.5.0-next` and may include APIs not present in the installed `0.4.0` release—if a `main` API fails to render, check the `0.4.0` npm package declarations or avoid it.
 3. **Avoid Motion Canvas memory/tutorials:** `@motion-canvas/*` differs in package names, root-only imports, `offset` vs `anchor`, and layout APIs. Always verify against Canvas Commons `0.4.0`.
-4. **If you have no web access:** Stay within the verified basics above and test-render early with `render-scene --preset preview`. Never claim a scene renders cleanly without running `render-scene`.
+4. **If you have no web access:** Stay within the verified basics above, run `render-scene ... --check` to catch import/prop type mistakes quickly, and test-render early with `render-scene --preset preview --snapshots auto`. Never claim a scene renders cleanly without running `render-scene`.

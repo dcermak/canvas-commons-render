@@ -80,7 +80,9 @@ user manager, GNU Stow, and Python.
 From the project source directory:
 
 ```sh
-render-scene scenes/intro.tsx --preset vertical -o intro.mp4
+render-scene scenes/intro.tsx --check
+render-scene scenes/intro.tsx --preset preview --snapshots auto -o preview.mp4
+render-scene scenes/intro.tsx --preset vertical --snapshots 0,5,10 -o intro.mp4
 render-scene scenes/intro.tsx scenes/outro.tsx \
   --include components/terminal.tsx --include assets/logo.svg \
   --preset landscape -o full.mp4
@@ -88,7 +90,10 @@ render-scene scenes/intro.tsx scenes/outro.tsx \
 
 Pass every local import or asset with `--include`. Scene files must
 default-export a Canvas Commons scene (`makeScene2D`). Scene basenames must be
-unique, and the output file must not already exist.
+unique, and the output file (plus any emitted snapshot PNGs) must not already
+exist. Use `--check` for a fast TypeScript check (`tsc --noEmit`) without
+launching Chromium or encoding video, and `--snapshots auto` or
+`--snapshots 0,5,10` to save PNG keyframes alongside `-o` (`<stem>.snap-<t>s.png`).
 
 Presets: `vertical` (1080x1920), `landscape` (1920x1080), `square` (1080x1080),
 `preview` (540x960), all at 30 FPS. Limits: 1 active job (`MaxConnections=1`),
@@ -100,11 +105,11 @@ FFmpeg build, falling back to `mpeg4`.
 ## nono integration
 
 The repository includes a standalone composable `nono` profile at
-`.config/nono/profiles/canvas-render.json` (linked into `~/.config/nono/profiles/`
-by `stow`). It enables `linux.af_unix_mediation = "pathname"` so
-the agent session cannot connect to host Unix sockets directly. It denies access
-to Podman and systemd user directories, and mediates `render-scene` from
-`~/.local/bin` inside its own command sandbox. Inside that sandbox, access is
+`.config/nono/profiles/canvas-render.json` (linked into
+`~/.config/nono/profiles/` by `stow`). It enables `linux.af_unix_mediation =
+"pathname"` so the agent session cannot connect to host Unix sockets
+directly. It denies access to Podman and systemd user directories, and mediates
+`render-scene` inside its own command sandbox.  Inside that sandbox, access is
 limited to `$WORKDIR`, `/usr/bin/python3`, and connect-only access to
 `$XDG_RUNTIME_DIR/canvas-render/broker.sock`.
 
