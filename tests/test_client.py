@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 MP4 = b'\x00\x00\x00\x18ftypisom' + b'\x00' * 12
+PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 24
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_PATH = REPO_ROOT / '.local' / 'bin' / 'render-scene'
 
@@ -67,6 +68,37 @@ class ClientTests(unittest.TestCase):
         for bad in (b'', b'short', b'\x00' * 16, b'not-an-mp4-header'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 client.validate_video(bad)
+
+    def test_validate_png_header(self):
+        self.assertEqual(client.validate_png(PNG), PNG)
+        for bad in (b'', b'\x89PNG\r\n\x1a\n', b'not-a-png-at-all-1234567890'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                client.validate_png(bad)
+
+    def test_parse_snapshots_and_paths(self):
+        self.assertIsNone(client.parse_snapshots(None))
+        self.assertEqual(client.parse_snapshots('auto'), 'auto')
+        self.assertEqual(client.parse_snapshots('0, 2.5, 10, 30'), [0.0, 2.5, 10.0, 30.0])
+        for bad in ('', '   ', '-1', '31', 'nan', 'inf', 'abc', ','.join(['0'] * 17)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                client.parse_snapshots(bad)
+        out = Path('dir/preview.mp4')
+        self.assertEqual(client.snapshot_path(out, 0), Path('dir/preview.snap-0s.png'))
+        self.assertEqual(client.snapshot_path(out, 75), Path('dir/preview.snap-2.5s.png'))
+        self.assertEqual(client.snapshot_path(out, 900), Path('dir/preview.snap-30s.png'))
+        for bad_frame in (-1, 901, True, '0'):
+            with self.subTest(bad_frame=bad_frame), self.assertRaises(ValueError):
+                client.snapshot_path(out, bad_frame)
+
+    def test_sanitize_error(self):
+        raw = 'line1\n\tline2 \x1b[31mred\x1b[0m\r\x07\x7f\x9b'
+        cleaned = client.sanitize_error(raw)
+        self.assertIn('line1\n\tline2 ', cleaned)
+        self.assertNotIn('\x1b', cleaned)
+        self.assertNotIn('\r', cleaned)
+        self.assertNotIn('\x07', cleaned)
+        self.assertNotIn('\x7f', cleaned)
+        self.assertNotIn('\x9b', cleaned)
 
     def test_symlink_and_fifo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,6 +186,193 @@ class ClientTests(unittest.TestCase):
             with patch.object(client, 'MAX_VIDEO', 32), self.assertRaises(ValueError):
                 client.submit(a, make_request(), time.monotonic() + 2)
             t.join(2)
+
+    def test_submit_check_mode(self):
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with a, b:
+            def fake_container():
+                raw = client.recv_packet(b, 1024 * 1024, time.monotonic() + 2)
+                job = json.loads(raw)
+                self.assertTrue(job['check'])
+                b.sendall(client.packet(client.json_bytes({'status': 'ok', 'checked': True})))
+            t = threading.Thread(target=fake_container)
+            t.start()
+            header, video, snaps = client.submit_job(
+                a, make_request(check=True), time.monotonic() + 2, check=True
+            )
+            t.join(2)
+            self.assertTrue(header['checked'])
+            self.assertIsNone(video)
+            self.assertEqual(snaps, [])
+
+    def test_submit_with_snapshots(self):
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with a, b:
+            def fake_container():
+                raw = client.recv_packet(b, 1024 * 1024, time.monotonic() + 2)
+                job = json.loads(raw)
+                self.assertEqual(job['snapshots'], [0.0, 5.0])
+                b.sendall(client.packet(client.json_bytes({
+                    'status': 'ok',
+                    'duration': 10.0,
+                    'fps': 30,
+                    'snapshots': [{'frame': 0, 'time': 0.0}, {'frame': 150, 'time': 5.0}],
+                })))
+                b.sendall(client.packet(MP4))
+                b.sendall(client.packet(PNG))
+                b.sendall(client.packet(PNG))
+            t = threading.Thread(target=fake_container)
+            t.start()
+            _, video, snaps = client.submit_job(
+                a, make_request(snapshots=[0.0, 5.0]), time.monotonic() + 2, expect_snapshots=True
+            )
+            t.join(2)
+            self.assertEqual(video, MP4)
+            self.assertEqual(snaps, [(0, PNG), (150, PNG)])
+
+    def test_submit_rejects_unexpected_or_bad_snapshots(self):
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with a, b:
+            def fake_unexpected():
+                client.recv_packet(b, 1024 * 1024, time.monotonic() + 2)
+                b.sendall(client.packet(client.json_bytes({
+                    'status': 'ok', 'snapshots': [{'frame': 0, 'time': 0.0}],
+                })))
+                b.sendall(client.packet(MP4))
+                b.sendall(client.packet(PNG))
+            t = threading.Thread(target=fake_unexpected)
+            t.start()
+            with self.assertRaisesRegex(ValueError, 'unexpected snapshots'):
+                client.submit_job(a, make_request(), time.monotonic() + 2, expect_snapshots=False)
+            t.join(2)
+
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with a, b:
+            def fake_bad_png():
+                client.recv_packet(b, 1024 * 1024, time.monotonic() + 2)
+                b.sendall(client.packet(client.json_bytes({
+                    'status': 'ok', 'snapshots': [{'frame': 0, 'time': 0.0}],
+                })))
+                b.sendall(client.packet(MP4))
+                b.sendall(client.packet(b'not-a-valid-png-payload-at-all'))
+            t = threading.Thread(target=fake_bad_png)
+            t.start()
+            with self.assertRaisesRegex(ValueError, 'PNG'):
+                client.submit_job(
+                    a, make_request(snapshots=[0.0]), time.monotonic() + 2, expect_snapshots=True
+                )
+            t.join(2)
+
+    def test_send_request_busy_retry_and_exhaustion(self):
+        class ConnectedSocket:
+            def __init__(self, sock):
+                self._sock = sock
+
+            def connect(self, _addr):
+                return None
+
+            def __enter__(self):
+                self._sock.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self._sock.__exit__(*exc)
+
+            def __getattr__(self, name):
+                return getattr(self._sock, name)
+
+        def make_fake_socket_factory(behaviors):
+            pairs = [(behavior, *socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM))
+                     for behavior in behaviors]
+            it = iter(pairs)
+            threads = []
+
+            def factory(*_args, **_kwargs):
+                behavior, a, b = next(it)
+
+                def peer():
+                    with b:
+                        if behavior == 'reset':
+                            return
+                        client.recv_packet(b, 1024 * 1024, time.monotonic() + 2)
+                        b.sendall(client.packet(client.json_bytes({'status': 'ok'})))
+                        b.sendall(client.packet(MP4))
+
+                t = threading.Thread(target=peer)
+                t.start()
+                threads.append(t)
+                return ConnectedSocket(a)
+
+            return factory, threads
+
+        factory, threads = make_fake_socket_factory(['reset', 'reset', 'ok'])
+        with patch.object(client.socket, 'socket', side_effect=factory):
+            _, video, _ = client.send_request(
+                '/unused/broker.sock', make_request(), time.monotonic() + 5,
+                retries=3, retry_delay=0.02,
+            )
+        for t in threads:
+            t.join(2)
+        self.assertEqual(video, MP4)
+
+        factory2, threads2 = make_fake_socket_factory(['reset', 'reset', 'reset'])
+        with patch.object(client.socket, 'socket', side_effect=factory2):
+            with self.assertRaisesRegex(RuntimeError, 'renderer busy'):
+                client.send_request(
+                    '/unused/broker.sock', make_request(), time.monotonic() + 5,
+                    retries=2, retry_delay=0.02,
+                )
+        for t in threads2:
+            t.join(2)
+
+    def test_node_fd3_disconnect_cancellation(self):
+        """Verify Node detects client disconnect after sock.resume()."""
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        node_code = r"""
+import net from 'node:net';
+const sock = new net.Socket({fd: 3, readable: true, writable: true});
+function recvPacket(s, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0, expected = null;
+    const done = (fn, v) => { s.off('data', onData); s.off('end', onEnd); s.off('error', onErr); fn(v); };
+    const onErr = e => done(reject, e);
+    const onEnd = () => done(reject, Error('truncated'));
+    const onData = c => {
+      chunks.push(c); total += c.length;
+      if (expected === null && total >= 4) expected = Buffer.concat(chunks).readUInt32BE(0);
+      if (expected !== null && total === 4 + expected) {
+        s.pause();
+        done(resolve, Buffer.concat(chunks).subarray(4, 4 + expected));
+      }
+    };
+    s.on('data', onData); s.on('end', onEnd); s.on('error', onErr);
+  });
+}
+await recvPacket(sock, 1024 * 1024);
+await new Promise(resolve => {
+  sock.once('end', resolve);
+  sock.once('close', resolve);
+  sock.resume();
+});
+process.exit(42);
+"""
+        def preexec():
+            os.dup2(b.fileno(), 3)
+            os.set_inheritable(3, True)
+        proc = subprocess.Popen(['node', '--input-type=module', '-e', node_code],
+                                pass_fds=(3,), preexec_fn=preexec)
+        b.close()
+        try:
+            a.sendall(client.packet(make_request()))
+            time.sleep(0.1)
+            a.close()
+            self.assertEqual(proc.wait(timeout=3), 42)
+        finally:
+            a.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
     def test_quadlet_and_nono_policy_files(self):
         quadlet_dir = REPO_ROOT / '.config' / 'containers' / 'systemd' / 'canvas-render'

@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -14,8 +15,17 @@ import time
 
 MAX_INPUT = 16 * 1024 * 1024
 MAX_VIDEO = 64 * 1024 * 1024
+MAX_SNAPSHOT = 8 * 1024 * 1024
+MAX_SNAPSHOTS = 16
 MAX_FILES = 128
 MAX_HEADER = 8192
+FPS = 30
+MAX_SECONDS = 30
+MAX_FRAME = MAX_SECONDS * FPS
+BUSY_RETRIES = 3
+BUSY_RETRY_DELAY = 1.0
+BUSY_WINDOW = 2.0
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 PRESETS = ('vertical', 'landscape', 'square', 'preview')
 SUFFIXES = {'.ts', '.tsx', '.js', '.jsx', '.json', '.meta', '.svg', '.png',
             '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ttf', '.otf'}
@@ -59,6 +69,36 @@ def validate_layout(scenes, file_names):
         stems.add(p.stem)
 
 
+def parse_snapshots(spec):
+    if spec is None:
+        return None
+    text = spec.strip()
+    if text == 'auto':
+        return 'auto'
+    if not text:
+        raise ValueError('empty --snapshots specification')
+    parts = [p.strip() for p in text.split(',')]
+    if not 1 <= len(parts) <= MAX_SNAPSHOTS:
+        raise ValueError(f'--snapshots accepts between 1 and {MAX_SNAPSHOTS} timestamps')
+    times = []
+    for part in parts:
+        try:
+            value = float(part)
+        except ValueError as exc:
+            raise ValueError(f'invalid snapshot timestamp: {part!r}') from exc
+        if not math.isfinite(value) or value < 0 or value > MAX_SECONDS:
+            raise ValueError(f'snapshot timestamp must be between 0 and {MAX_SECONDS} seconds')
+        times.append(value)
+    return times
+
+
+def snapshot_path(output, frame):
+    if isinstance(frame, bool) or not isinstance(frame, int) or not 0 <= frame <= MAX_FRAME:
+        raise ValueError('invalid snapshot frame index')
+    label = f'{round(frame / FPS, 2):g}s'
+    return output.with_name(f'{output.stem}.snap-{label}.png')
+
+
 def check_output_path(output):
     if output.exists() or output.is_symlink():
         raise FileExistsError(f'output already exists: {output}')
@@ -70,6 +110,23 @@ def validate_video(video):
     if len(video) < 16 or video[4:8] != b'ftyp':
         raise ValueError('renderer did not return an MP4 header')
     return video
+
+
+def validate_png(image):
+    if len(image) < 24 or image[:8] != PNG_MAGIC:
+        raise ValueError('renderer did not return a PNG header')
+    return image
+
+
+def sanitize_error(text):
+    out = []
+    for ch in str(text):
+        code = ord(ch)
+        if ch in ('\n', '\t') or (0x20 <= code != 0x7f and not (0x80 <= code <= 0x9f)):
+            out.append(ch)
+        else:
+            out.append(repr(ch)[1:-1])
+    return ''.join(out)
 
 
 def _read_exact(sock, size, deadline):
@@ -122,12 +179,56 @@ def read_local(root_fd, name, limit):
         os.close(fd)
 
 
-def submit(conn, request, deadline):
+def submit_job(conn, request, deadline, *, check=False, expect_snapshots=False):
     conn.sendall(packet(request))
     response = json.loads(recv_packet(conn, MAX_HEADER, deadline))
     if response.get('status') != 'ok':
         raise RuntimeError(response.get('error', 'render failed'))
-    return validate_video(recv_packet(conn, MAX_VIDEO, deadline))
+    if check:
+        return response, None, []
+    video = validate_video(recv_packet(conn, MAX_VIDEO, deadline))
+    meta_list = response.get('snapshots', [])
+    if meta_list and not expect_snapshots:
+        raise ValueError('unexpected snapshots in response')
+    if not isinstance(meta_list, list) or len(meta_list) > MAX_SNAPSHOTS:
+        raise ValueError('invalid snapshot metadata')
+    snapshots = []
+    for item in meta_list:
+        if not isinstance(item, dict):
+            raise ValueError('invalid snapshot metadata')
+        frame = item.get('frame')
+        if isinstance(frame, bool) or not isinstance(frame, int) or not 0 <= frame <= MAX_FRAME:
+            raise ValueError('invalid snapshot frame index')
+        data = validate_png(recv_packet(conn, MAX_SNAPSHOT, deadline))
+        snapshots.append((frame, data))
+    return response, video, snapshots
+
+
+def submit(conn, request, deadline):
+    _, video, _ = submit_job(conn, request, deadline)
+    return video
+
+
+def send_request(address, request, deadline, *, check=False, expect_snapshots=False,
+                 retries=BUSY_RETRIES, retry_delay=BUSY_RETRY_DELAY, busy_window=BUSY_WINDOW):
+    for attempt in range(retries + 1):
+        started = time.monotonic()
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(30)
+                conn.connect(address)
+                return submit_job(conn, request, deadline, check=check,
+                                  expect_snapshots=expect_snapshots)
+        except (ConnectionResetError, BrokenPipeError, EOFError):
+            if time.monotonic() - started >= busy_window:
+                raise
+            if attempt < retries and time.monotonic() + retry_delay < deadline:
+                time.sleep(retry_delay)
+                continue
+            raise RuntimeError(
+                'renderer busy (previous job still exiting or another render is active) '
+                'or service failed to start; retry in a few seconds'
+            ) from None
 
 
 def main():
@@ -135,9 +236,27 @@ def main():
     parser.add_argument('scenes', nargs='+', help='scene files relative to cwd, in playback order')
     parser.add_argument('--include', action='append', default=[], metavar='FILE', help='extra source or asset; repeatable')
     parser.add_argument('--preset', choices=PRESETS, default='vertical')
-    parser.add_argument('-o', '--output', required=True, type=Path, help='new MP4 file; refuses overwrite')
+    parser.add_argument('-o', '--output', type=Path, help='new MP4 file; refuses overwrite')
+    parser.add_argument('--snapshots', metavar='SPEC',
+                        help='save PNG keyframes alongside -o: "auto" or comma-separated seconds (e.g. 0,5,10)')
+    parser.add_argument('--check', action='store_true',
+                        help='type-check scenes and imports without rendering')
     args = parser.parse_args()
-    check_output_path(args.output)
+    if args.check:
+        if args.output is not None or args.snapshots is not None:
+            parser.error('--check cannot be combined with -o/--output or --snapshots')
+    elif args.output is None:
+        parser.error('-o/--output is required unless --check is set')
+
+    snapshots_spec = parse_snapshots(args.snapshots)
+    if not args.check:
+        check_output_path(args.output)
+        if snapshots_spec == 'auto':
+            check_output_path(snapshot_path(args.output, 0))
+        elif isinstance(snapshots_spec, list):
+            for seconds in snapshots_spec:
+                check_output_path(snapshot_path(args.output, round(seconds * FPS)))
+
     names = list(dict.fromkeys(args.scenes + args.include))
     validate_layout(args.scenes, names)
     files = {}
@@ -150,24 +269,46 @@ def main():
             files[name] = base64.b64encode(data).decode('ascii')
     finally:
         os.close(root_fd)
-    request = json_bytes(dict(version=1, preset=args.preset, scenes=args.scenes, files=files))
+
+    payload = dict(version=1, preset=args.preset, scenes=args.scenes, files=files)
+    if args.check:
+        payload['check'] = True
+    if snapshots_spec is not None:
+        payload['snapshots'] = snapshots_spec
+    request = json_bytes(payload)
+
     # No socket override from arguments or environment.
     address = f'/run/user/{os.getuid()}/canvas-render/broker.sock'
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(30)
-        conn.connect(address)
-        # Generous deadline covers an automatic first-time Quadlet image build.
-        video = submit(conn, request, time.monotonic() + 600)
+    # Generous deadline covers an automatic first-time Quadlet image build.
+    _, video, snapshots = send_request(
+        address, request, time.monotonic() + 600,
+        check=args.check, expect_snapshots=snapshots_spec is not None,
+    )
+    if args.check:
+        print('check ok')
+        return
+
+    snap_outputs = [(snapshot_path(args.output, frame), frame, data) for frame, data in snapshots]
+    all_paths = [args.output] + [p for p, _, _ in snap_outputs]
+    if len(set(all_paths)) != len(all_paths):
+        raise ValueError('duplicate output path')
+    for target in all_paths:
+        check_output_path(target)
+
     # Client writes under its own nono permissions.
     with args.output.open('xb') as stream:
         stream.write(video)
     print(f'{args.output} ({len(video):,} bytes)')
+    for snap_path, frame, data in snap_outputs:
+        with snap_path.open('xb') as stream:
+            stream.write(data)
+        print(f'{snap_path} ({len(data):,} bytes, frame {frame}, {frame / FPS:.2f}s)')
 
 
 if __name__ == '__main__':
     try:
         main()
     except (OSError, EOFError, ValueError, RuntimeError) as exc:
-        # Escape control characters from untrusted errors before printing.
-        print(f'render-scene: {str(exc)!r}', file=sys.stderr)
+        # Escape control characters from untrusted errors while preserving newlines.
+        print(f'render-scene: {sanitize_error(exc)}', file=sys.stderr)
         sys.exit(1)

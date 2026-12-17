@@ -8,6 +8,7 @@
     "@canvas-commons/editor": "0.4.0",
     "@canvas-commons/vite-plugin": "0.4.0",
     "playwright-core": "1.57.0",
+    "typescript": "5.8.3",
     "vite": "7.3.1"
   }
 }
